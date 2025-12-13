@@ -1,41 +1,59 @@
 // helpers/saberLogin.js
 
 /**
- * Logs into the SABER website using the given Puppeteer page.
- * You can call this from any script that has a `page` object.
+ * Logs into the SABER OR CB.SABER website using the given Puppeteer page.
+ * Pauses for manual CAPTCHA solve; press ENTER in the terminal to continue.
  */
 
-async function loginToSaber(page, { username, password }) {
-  // 1. Go to SABER login page
-  await page.goto("https://cb.saber.sa/", {
-    waitUntil: "networkidle2",
-  });
+const fs = require("fs/promises");
+const path = require("path");
+const { captchaDecoder } = require("./captchaDecoder");
 
-  await page.click('#btnLogin');
+async function loginToSaber(
+  page,
+  {
+    username = "enter_your_username_here",
+    password = "enter_your_password_here",
+    clickSubmit = false,
+    waitAfterLoginMs = 0,
+  } = {}
+) {
+  await page.goto("https://noncommercial.saber.sa/account/importers-login?lang=en-US", { waitUntil: "networkidle2" });
+  await page.waitForSelector("#btnChangeUiLanguage", { visible: true, timeout: 5000 }).then(() => page.$eval("#btnChangeUiLanguage", el => el.click()));
 
-  // 2. Wait for username & password fields
-  await page.waitForSelector('input[name="username"]', { visible: true });
-  await page.waitForSelector('input[name="password"]', { visible: true });
+  // Wait for fields
+  await page.waitForSelector("#LoginInput_EmailAddress", { visible: true });
+  await page.waitForSelector("#passwordFbAf", { visible: true });
 
-  // 3. Type credentials
-  await page.type('input[name="username"]', username, { delay: 50 });
-  await page.type('input[name="password"]', password, { delay: 50 });
 
-  // 4. Click login button
-  // adjust selector based on the real button HTML
-  await Promise.all([
-    page.click('button[type="submit"]'),
-    page.waitForNavigation({ waitUntil: "networkidle2" }),
-  ]);
+  // Fill credentials
+  await page.type("#LoginInput_EmailAddress", username, { delay: 50 });
+  await page.type("#passwordFbAf", password, { delay: 50 });
 
-  // 5. Optional: confirm login success (simple example)
-  // e.g. wait for some element that only appears after login
-  // await page.waitForSelector(".dashboard", { timeout: 10000 });
+  // download captcha image
+  await require("fs").promises.writeFile("temp/image.png", Buffer.from((await page.$eval("img.img-captcha", el => el.src)).split(",")[1], "base64"));
 
-  console.log("✅ Logged into SABER");
+  // OCR the captcha
+  const captchaText = await captchaDecoder();
+  console.log(captchaText);
+
+  // Fill captcha
+  await page.type("#LoginInput_Captcha_CaptchaValue", captchaText, { delay: 50 });
+
+  // Click login button
+  await page.click("#loginBtn");
+
+
+  if (clickSubmit && waitAfterLoginMs > 0) {
+    try {
+      await Promise.race([
+        page.waitForNavigation({ waitUntil: "networkidle0" }),
+        page.waitForTimeout(waitAfterLoginMs),
+      ]);
+    } catch (_) {}
+  }
+
+  console.log(`✅ Filled SABER login form with username=${username} (password masked)`);
 }
 
-// export the function so other files can use it
-module.exports = {
-  loginToSaber,
-};
+module.exports = { loginToSaber };
